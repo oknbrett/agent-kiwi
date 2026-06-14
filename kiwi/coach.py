@@ -13,7 +13,8 @@ recommendation, because a coach scanning ten clients in the morning should see
 
 from __future__ import annotations
 
-from typing import Mapping, Sequence
+from datetime import date, timedelta
+from typing import Any, Mapping, Optional, Sequence
 
 from .agent import KiwiAgent
 from .domain import Client, CoachDigest, Escalation, Observation, severity_rank
@@ -24,12 +25,19 @@ def build_digest(
     clients: Sequence[Client],
     observations: Mapping[str, Sequence[Observation]],
     sim_date: str,
+    *,
+    kb: Optional[Any] = None,
+    since_date: str = "",
 ) -> CoachDigest:
     """Triage every client's day and assemble the ranked coach digest.
 
     For each client: triage today's observations (escalations are recorded to
     that client's memory) and write a one-line summary. Escalations across all
     clients are then ranked most-urgent-first.
+
+    If `kb` (a KnowledgeStore) is provided, any entries added since `since_date`
+    are appended as a RESEARCH UPDATES section. `since_date` defaults to 14 days
+    before sim_date so the digest surfaces findings from the most recent Scout run.
     """
     escalations: list[Escalation] = []
     summaries: list[str] = []
@@ -44,7 +52,24 @@ def build_digest(
             summaries.append(f"{client.name}: {summary}")
 
     escalations.sort(key=lambda e: severity_rank(e.decision), reverse=True)
-    return CoachDigest(date=sim_date, escalations=escalations, summaries=summaries)
+
+    research_updates: list[str] = []
+    if kb is not None:
+        lookback = since_date or (
+            date.fromisoformat(sim_date) - timedelta(days=14)
+        ).isoformat()
+        for entry in kb.get_new_since(lookback, sim_date)[:5]:
+            research_updates.append(
+                f"[{entry.topic}] {entry.summary} "
+                f"(confidence: {entry.confidence:.0%} · {entry.source_url})"
+            )
+
+    return CoachDigest(
+        date=sim_date,
+        escalations=escalations,
+        summaries=summaries,
+        research_updates=research_updates,
+    )
 
 
 def rank_escalations(escalations: Sequence[Escalation]) -> list[Escalation]:
@@ -79,5 +104,10 @@ def render_digest(digest: CoachDigest) -> str:
         lines.append("\nEVERYONE ELSE:")
         for s in digest.summaries:
             lines.append(f"  - {s}")
+
+    if digest.research_updates:
+        lines.append("\nRESEARCH UPDATES:")
+        for u in digest.research_updates:
+            lines.append(f"  ◎ {u}")
 
     return "\n".join(lines)

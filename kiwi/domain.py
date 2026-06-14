@@ -71,12 +71,14 @@ class CoachDigest:
     date: str
     escalations: list[Escalation] = field(default_factory=list)
     summaries: list[str] = field(default_factory=list)  # per-client one-liners
+    research_updates: list[str] = field(default_factory=list)  # new KB findings since last digest
 
     def to_dict(self) -> dict:
         return {
             "date": self.date,
             "escalations": [asdict(e) for e in self.escalations],
             "summaries": list(self.summaries),
+            "research_updates": list(self.research_updates),
         }
 
 

@@ -23,8 +23,10 @@ from kiwi.coach import build_digest, render_digest
 from kiwi.domain import Client, Observation
 from kiwi.memory import MemoryStore, author_entry
 from kiwi.resilience import configure_logging
+from kiwi.scout_store import KnowledgeStore
 
 DATA = Path(__file__).parent / "data" / "clients.json"
+KB_PATH = Path(__file__).parent / "data" / "knowledge_base.json"
 
 
 def _load() -> dict:
@@ -50,7 +52,13 @@ def main() -> int:
 
     store = MemoryStore()
     _seed(store, cfg.get("seed_memory", {}))
-    agent = KiwiAgent(memory=store)  # real Anthropic client (needs API key)
+
+    # Load the knowledge base if a Scout run has been done (optional).
+    kb = KnowledgeStore.from_json(KB_PATH.read_text(encoding="utf-8")) if KB_PATH.exists() else None
+    if kb:
+        print(f"[KB] Loaded {len(kb.all_current(sorted(cfg['week'].keys())[-1]))} current research entries.\n")
+
+    agent = KiwiAgent(memory=store, kb=kb)
 
     for day in sorted(cfg["week"].keys()):
         day_obs = cfg["week"][day]
@@ -59,7 +67,7 @@ def main() -> int:
             for cid, texts in day_obs.items()
         }
         # Only the clients active that day need triaging; summarise all of them.
-        digest = build_digest(agent, clients, observations, day)
+        digest = build_digest(agent, clients, observations, day, kb=kb)
         print("\n" + render_digest(digest) + "\n")
 
     return 0

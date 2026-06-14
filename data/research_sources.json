@@ -1,0 +1,18 @@
+{
+  "_comment": "Scout's curated source list. Edit topics and trusted_domains to match your practice.",
+  "topics": [
+    "sports injury prevention and load management",
+    "strength and resistance training principles",
+    "endurance training periodisation",
+    "sports nutrition and recovery",
+    "behaviour change and client adherence"
+  ],
+  "trusted_domains": [
+    "pubmed.ncbi.nlm.nih.gov",
+    "bjsm.bmj.com",
+    "nsca.com",
+    "journals.lww.com",
+    "www.sciencedirect.com"
+  ],
+  "report_every_days": 14
+}

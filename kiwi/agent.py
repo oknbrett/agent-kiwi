@@ -37,6 +37,7 @@ from typing import Any, Optional
 from .domain import Client, Escalation, Observation
 from .memory import MemoryEntry, MemoryStore, author_entry
 from .resilience import CallTrace, call_with_retry
+from .scout_store import KnowledgeStore
 from .skill_loader import (
     SkillMeta,
     discover_skills,
@@ -137,11 +138,13 @@ class KiwiAgent:
         *,
         skills: Optional[list[SkillMeta]] = None,
         client: Any = None,
+        kb: Optional[KnowledgeStore] = None,
     ) -> None:
         self.memory = memory or MemoryStore()
         self.skills = skills if skills is not None else discover_skills()
         self.catalog = render_skill_catalog(self.skills)
         self._client = client  # injectable for tests; real one is created lazily
+        self.kb = kb  # optional; when set, KB context is injected into prompts
         self.last_trace: list[dict] = []  # events from the most recent _run_loop
 
     # ── LLM plumbing ──────────────────────────────────────────────────────────
@@ -238,6 +241,12 @@ class KiwiAgent:
 
         return final_text
 
+    def _kb_context(self, client: Client, today: str) -> str:
+        """Return the KB prompt block for this client, or empty string if no KB."""
+        if self.kb is None:
+            return ""
+        return self.kb.context_for_client(client, today)
+
     # ── Entry points ──────────────────────────────────────────────────────────
 
     def triage(self, client: Client, obs: Observation) -> Escalation:
@@ -314,11 +323,13 @@ class KiwiAgent:
         memory_ctx = self.memory.context_for(client.id, sim_date)
         review = self.memory.observations_for_review(client.id, sim_date)
         recent = "\n".join(f"- [{o.date} · {o.source}] {o.text}" for o in observations)
+        kb_ctx = self._kb_context(client, sim_date)
         user = (
             f"Run today's check-in for {client.name} (goal: {client.goal}). "
             f"Today is {sim_date}.\n"
             f"What the coach knows: {client.notes or '(nothing on file)'}\n\n"
             f"Memory for this client:\n{memory_ctx}\n\n"
+            + (f"{kb_ctx}\n\n" if kb_ctx else "")
             + (f"{review}\n\n" if review else "")
             + f"What came in today:\n{recent or '(nothing today)'}\n\n"
             "Use the daily-checkin skill and return its JSON only."
@@ -361,12 +372,14 @@ class KiwiAgent:
     def summarize_for_coach(self, client: Client, today: str) -> str:
         """One recommendation-first line about this client for the coach digest."""
         memory_ctx = self.memory.context_for(client.id, today)
+        kb_ctx = self._kb_context(client, today)
         user = (
             f"Summarize {client.name} (goal: {client.goal}) for the coach's "
             f"end-of-day digest. Today is {today}.\n"
             f"What the coach knows: {client.notes or '(nothing on file)'}\n\n"
             f"Memory for this client:\n{memory_ctx}\n\n"
-            "Use the summarize-for-coach skill and return its JSON only."
+            + (f"{kb_ctx}\n\n" if kb_ctx else "")
+            + "Use the summarize-for-coach skill and return its JSON only."
         )
         raw = self._run_loop(
             user, force_skill="summarize-for-coach", channel="summarize", client_id=client.id
@@ -377,11 +390,13 @@ class KiwiAgent:
     def chat(self, client: Client, message: str, today: str) -> str:
         """On-demand reply to a client message, grounded in their memory."""
         memory_ctx = self.memory.context_for(client.id, today)
+        kb_ctx = self._kb_context(client, today)
         user = (
             f"{client.name} (goal: {client.goal}) sent a message. Today is {today}.\n"
             f"What the coach knows: {client.notes or '(nothing on file)'}\n\n"
             f"Memory for this client:\n{memory_ctx}\n\n"
-            f"Message: {message}\n\n"
+            + (f"{kb_ctx}\n\n" if kb_ctx else "")
+            + f"Message: {message}\n\n"
             "Reply as the coach's assistant. Reach for a skill if one fits."
         )
         return self._run_loop(user, channel="chat", client_id=client.id)
